@@ -1103,14 +1103,14 @@ std::vector<std::shared_ptr<bluetooth::Device>> BtSdkAdapterImpl::managedHidDevi
     return result;
 }
 
-bool BtSdkAdapterImpl::suppressInStandby(bluetooth::AdapterEventData& event) {
+bool BtSdkAdapterImpl::suppressInStandby(const bluetooth::AdapterEventData& event) {
     if (!m_gamepadStandby || !event.device) return false;
     std::string mac;
     event.device->address(mac);
     bluetooth::DeviceProperties props;
     if (!event.device->getAllProperties(props) || !AuthBridge::isGamepad(mac, props)) return false;
     std::lock_guard<std::mutex> lock(m_standbyHeldMutex);
-    m_standbyHeld[mac] = std::move(event);
+    m_standbyHeld[mac] = event;
     return true;
 }
 

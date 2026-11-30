@@ -32,11 +32,12 @@ namespace Plugin {
 
 namespace {
 
-// Returns false, leaving the outputs unset, when the device has no valid handle and must not be reported.
+// Returns false, leaving the outputs unset, when there is no device or it has no valid handle and must not be reported.
 bool populateDeviceFields(std::shared_ptr<bluetooth::Device> device,
                           DeviceRegistry& registry,
                           std::string& outId, std::string& outName,
                           std::string& outType, uint32_t& outRaw, uint16_t& outBle) {
+    if (!device) return false;
     std::string mac;
     device->address(mac);
     outId = registry.getHandleForMac(mac);
@@ -404,7 +405,7 @@ void EventBridge::emitRequestFailed(const std::string& newStatus, std::shared_pt
     uint32_t rawType = 0;
     uint16_t bleType = 0;
     if (!populateDeviceFields(std::move(device), m_registry, deviceId, name, deviceType, rawType, bleType)) {
-        LOGWARN("EventBridge::emitRequestFailed: exit, event dropped (no valid device handle) newStatus=%s",
+        LOGWARN("EventBridge::emitRequestFailed: exit, event dropped (no device or valid device handle) newStatus=%s",
                 newStatus.c_str());
         return;
     }

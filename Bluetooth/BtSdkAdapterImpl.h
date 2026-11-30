@@ -118,9 +118,9 @@ private:
 
     // Paired HID devices that are not RDK remote controls: what BTMgr's standby handling manages.
     std::vector<std::shared_ptr<bluetooth::Device>> managedHidDevices();
-    // While gamepad standby mode is on, takes a discovered gamepad's event out of `event` and keeps it
+    // While gamepad standby mode is on, keeps a copy of a discovered gamepad's `event`
     // instead of reporting it (BTMgr does not post the found event in standby). Returns true if it did.
-    bool suppressInStandby(bluetooth::AdapterEventData& event);
+    bool suppressInStandby(const bluetooth::AdapterEventData& event);
     void registerDeviceEvents(std::shared_ptr<bluetooth::Device> device);
     void unregisterDeviceEvents(std::shared_ptr<bluetooth::Device> device);
     bluetooth::ScanFilter buildScanFilter(ScanFilterPolicy::Mode mode) const;
