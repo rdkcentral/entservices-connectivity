@@ -584,15 +584,25 @@ TEST_F(BluetoothSdkAdapterTest, connectDevice_AudioOutput_NotificationsFollowBtm
     EXPECT_EQ(expected, log);
 }
 
-// A failed pair or connect is reported only through the return value; the SDK backend sends no onRequestFailed, and
-// only the synchronous calls are used, so a failure can never arrive later.
-TEST_F(BluetoothSdkAdapterTest, pairDevice_SdkFailure_ReturnsFalseWithoutRequestFailedNotification)
+// The SDK raises no failure event, so a failed pair or connect is reported as onRequestFailed once the response is out;
+// without it a client waiting on the outcome stays in "Connecting...".
+TEST_F(BluetoothSdkAdapterTest, pairDevice_SdkFailure_ReturnsFalseAndReportsPairingFailed)
 {
     auto device = makeDevice("AA:BB:CC:DD:EE:01", kLoudspeakerClass);
-    int requestFailed = 0;
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<std::string> failures;
     BtEventCallbacks callbacks;
-    callbacks.onRequestFailed = [&](const std::string&, const std::string&, const std::string&, const std::string&,
-                                    uint32_t, uint16_t, bool, bool, bool) { ++requestFailed; };
+    callbacks.onRequestFailed = [&](const std::string& newStatus, const std::string& deviceId, const std::string&,
+                                    const std::string&, uint32_t, uint16_t, bool, bool paired, bool connected) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            failures.push_back(newStatus + ":" + deviceId + ":" + (paired ? "paired" : "unpaired") +
+                               (connected ? ":connected" : ":disconnected"));
+        }
+        cv.notify_all();
+    };
+    ON_CALL(*device, state()).WillByDefault(::testing::Return(bluetooth::DeviceState::Discovered));
     initWithDevice(device, callbacks);
 
     EXPECT_CALL(*device, pair(true, _)).WillOnce(::testing::Return(kSdkFailure));
@@ -600,18 +610,27 @@ TEST_F(BluetoothSdkAdapterTest, pairDevice_SdkFailure_ReturnsFalseWithoutRequest
 
     EXPECT_FALSE(sdkAdapter->pairDevice(handleOf("AA:BB:CC:DD:EE:01")));
 
-    // Longer than the delay before held notifications are released.
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    EXPECT_EQ(0, requestFailed);
+    std::unique_lock<std::mutex> lock(mutex);
+    ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(3), [&] { return !failures.empty(); }));
+    ASSERT_EQ(1u, failures.size());
+    EXPECT_EQ("PAIRING_FAILED:" + handleOf("AA:BB:CC:DD:EE:01") + ":unpaired:disconnected", failures[0]);
 }
 
-TEST_F(BluetoothSdkAdapterTest, connectDevice_SdkFailure_ReturnsFalseWithoutRequestFailedNotification)
+TEST_F(BluetoothSdkAdapterTest, connectDevice_SdkFailure_ReturnsFalseAndReportsConnectionFailed)
 {
     auto device = makeDevice("AA:BB:CC:DD:EE:01", kLoudspeakerClass);
-    int requestFailed = 0;
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<std::string> failures;
     BtEventCallbacks callbacks;
-    callbacks.onRequestFailed = [&](const std::string&, const std::string&, const std::string&, const std::string&,
-                                    uint32_t, uint16_t, bool, bool, bool) { ++requestFailed; };
+    callbacks.onRequestFailed = [&](const std::string& newStatus, const std::string& deviceId, const std::string&,
+                                    const std::string&, uint32_t, uint16_t, bool, bool paired, bool) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            failures.push_back(newStatus + ":" + deviceId + ":" + (paired ? "paired" : "unpaired"));
+        }
+        cv.notify_all();
+    };
     initWithDevice(device, callbacks);
 
     EXPECT_CALL(*device, connect(true, _)).WillOnce(::testing::Return(kSdkFailure));
@@ -619,8 +638,37 @@ TEST_F(BluetoothSdkAdapterTest, connectDevice_SdkFailure_ReturnsFalseWithoutRequ
 
     EXPECT_FALSE(sdkAdapter->connectDevice(handleOf("AA:BB:CC:DD:EE:01"), "LOUDSPEAKER"));
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    EXPECT_EQ(0, requestFailed);
+    std::unique_lock<std::mutex> lock(mutex);
+    ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(3), [&] { return !failures.empty(); }));
+    ASSERT_EQ(1u, failures.size());
+    EXPECT_EQ("CONNECTION_FAILED:" + handleOf("AA:BB:CC:DD:EE:01") + ":paired", failures[0]);
+}
+
+TEST_F(BluetoothSdkAdapterTest, unpairDevice_SdkFailure_ReturnsFalseAndReportsPairingFailed)
+{
+    auto device = makeDevice("AA:BB:CC:DD:EE:01", kLoudspeakerClass);
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<std::string> failures;
+    BtEventCallbacks callbacks;
+    callbacks.onRequestFailed = [&](const std::string& newStatus, const std::string& deviceId, const std::string&,
+                                    const std::string&, uint32_t, uint16_t, bool, bool paired, bool) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            failures.push_back(newStatus + ":" + deviceId + ":" + (paired ? "paired" : "unpaired"));
+        }
+        cv.notify_all();
+    };
+    initWithDevice(device, callbacks);
+
+    EXPECT_CALL(*device, unpair()).WillOnce(::testing::Return(kSdkFailure));
+
+    EXPECT_FALSE(sdkAdapter->unpairDevice(handleOf("AA:BB:CC:DD:EE:01")));
+
+    std::unique_lock<std::mutex> lock(mutex);
+    ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(3), [&] { return !failures.empty(); }));
+    ASSERT_EQ(1u, failures.size());
+    EXPECT_EQ("PAIRING_FAILED:" + handleOf("AA:BB:CC:DD:EE:01") + ":paired", failures[0]);
 }
 
 TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_StopsScanFirst)

@@ -20,7 +20,7 @@ Evidence paths: `P` = `rdk_develop_branch/entservices-connectivity/Bluetooth/Blu
 | 6 | Audio volume/mute parity and events | `getDeviceVolumeMuteInfo`, `setDeviceVolumeMuteInfo`, `onDeviceMediaStatus` | SDK audio API | **Answered.** SDK covers the AVRCP absolute volume path and events; the plugin implements volume and mute with BTMgr's persisted volume and immediate `onDeviceMediaStatus` (`AudioBridge`) |
 | 7 | Primary/auxiliary audio stream selection | `setAudioStream` | none | **Not needed now.** The SDK is fixed to PRIMARY; auxiliary can be added if required |
 | 8 | Device-type-specific connect semantics | `connect` / `disconnect` | generic `Device::connect` | **Not needed.** A plain connect works for A2DP source; sink (stream-in) is not enabled |
-| 9 | Failure events | `onRequestFailed` | no failure `DeviceEvent`s | **Closed.** The plugin uses synchronous `pair`/`connect`; failure is the response, with no `onRequestFailed` on the SDK stack |
+| 9 | Failure events | `onRequestFailed` | no failure `DeviceEvent`s | **Closed.** The plugin uses synchronous `pair`/`connect`; failure is the response and the plugin also sends `onRequestFailed` (`PAIRING_FAILED` / `CONNECTION_FAILED`) |
 
 Items 1 to 9 were what the plugin team could not close alone. Items resolvable in the plugin (payload typing, `activeState`, `rssi` and `signalStrength`, `setName` wiring) are tracked in the `bluetooth-sdk-contract-parity` change and need nothing from the SDK team.
 
@@ -115,7 +115,7 @@ Items 1 to 9 were what the plugin team could not close alone. Items resolvable i
 
 ## 9. Failure events
 
-**Outcome:** closed. The plugin calls only the synchronous `pair(true)` and `connect(true)`, and the SDK team confirmed every pairing or connection problem is then reported through the return `Status`. The client uses the response (`success:false`) as the failure signal. On the SDK stack there is no `onRequestFailed` for a failed pair or connect; BTMgr still sends one. A failure from the asynchronous calls would not be visible, so the plugin must never use them.
+**Outcome:** closed. The plugin calls only the synchronous `pair(true)` and `connect(true)`, and the SDK team confirmed every pairing or connection problem is then reported through the return `Status`. The client uses the response (`success:false`) as the failure signal. The plugin also reports it as `onRequestFailed` (`PAIRING_FAILED` / `CONNECTION_FAILED`; a failed unpair is `PAIRING_FAILED`), sent after the response like the success notifications, so a client waiting for the outcome (e.g. a UI showing "Connecting...") never stays in that state. A failure from the asynchronous calls would not be visible, so the plugin must never use them.
 
 - **Legacy:** BTMgr posts `BTRMGR_EVENT_DEVICE_PAIRING_FAILED` and `BTRMGR_EVENT_DEVICE_CONNECTION_FAILED`, which the plugin surfaces as `onRequestFailed` (`P:1145`-`1187`).
 - **SDK today:** the SDK emits no failure `DeviceEvent` (tracked as INV-3 in `btmgr-to-sdk-refactor`). The plugin falls back to checking the synchronous `Status`.

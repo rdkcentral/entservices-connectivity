@@ -78,6 +78,7 @@ public:
     // beginDeviceOperation() holds back the device's status changes while the request runs.
     // completeDeviceOperation() releases them kCompletionDelay later and, if the request succeeded but the SDK
     // reported no `event` (e.g. a connect to a device BlueZ already connected while pairing), emits it.
+    // A failed request is reported with onRequestFailed (PAIRING_FAILED / CONNECTION_FAILED) at the same point.
     // Every beginDeviceOperation() must be matched by a completeDeviceOperation() with the id it returned.
     // Held changes and the seen mask are kept per operation, so overlapping requests for one device do not
     // release or judge each other's events. A change is held by the newest operation running when it arrives
@@ -86,6 +87,10 @@ public:
     OperationId beginDeviceOperation(const std::shared_ptr<bluetooth::Device>& device);
     void completeDeviceOperation(OperationId id, bluetooth::DeviceEvent event,
                                  std::shared_ptr<bluetooth::Device> device, bool succeeded);
+
+    // Reports a failed unpair request (the device stays paired) as onRequestFailed PAIRING_FAILED, like the legacy
+    // stack. Sent kCompletionDelay later so it follows the response, as with a failed pair or connect.
+    void reportUnpairFailed(std::shared_ptr<bluetooth::Device> device);
 
     // Stops the worker and drops undelivered status changes. Called before the SDK objects are released.
     void stop();
@@ -109,6 +114,7 @@ private:
     void emitDeviceStatusChanged(const std::string& newStatus,
                                  std::shared_ptr<bluetooth::Device> device,
                                  bool paired, bool connected);
+    void emitRequestFailed(const std::string& newStatus, std::shared_ptr<bluetooth::Device> device, bool paired);
     void releaseDeviceOperation(const std::string& mac, OperationId id, bluetooth::DeviceEvent event,
                                 std::shared_ptr<bluetooth::Device> device, bool succeeded);
 

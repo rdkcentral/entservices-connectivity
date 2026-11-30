@@ -596,6 +596,7 @@ bool BtSdkAdapterImpl::unpairDevice(const std::string& handleStr) {
     Status status = device->unpair();
     if (!status) {
         sendTelemetry("BTUnpairFail_split", telemetryInfo);
+        if (m_eventBridge) m_eventBridge->reportUnpairFailed(device);
         LOGERR("BtSdkAdapterImpl::unpairDevice: exit with error: %s", status.get_message().c_str());
         return false;
     }

@@ -146,15 +146,15 @@ The old device's disconnect SHALL run synchronously inside the connect call, out
 - **THEN** the client receives the old device's `CONNECTION_CHANGE`, then the connect response, then the new device's `CONNECTION_CHANGE`
 
 ### Requirement: Pair and connect failure reporting
-On the SDK backend, a failed `pair` or `connect` SHALL be reported only through the response (`success:false`), and the plugin SHALL NOT send `onRequestFailed` for it. The plugin SHALL call the SDK's synchronous `pair` and `connect` only, so every failure is visible in the returned `Status`. This is a deliberate difference from the BTMgr backend, which also sends `onRequestFailed`.
+On the SDK backend, a failed `pair` or `connect` SHALL be reported through the response (`success:false`) and also as `onRequestFailed` (`PAIRING_FAILED` / `CONNECTION_FAILED`), sent after the response, as the BTMgr backend does; otherwise a client waiting for the outcome stays in its "Connecting..." state. The plugin SHALL call the SDK's synchronous `pair` and `connect` only, so every failure is visible in the returned `Status`.
 
 #### Scenario: Pairing fails on the SDK backend
 - **WHEN** the SDK `pair` call returns a failure status
-- **THEN** the response contains `"success":false` and no `onRequestFailed` notification is sent
+- **THEN** the response contains `"success":false` and an `onRequestFailed` notification is sent after it
 
 #### Scenario: Connection fails on the SDK backend
 - **WHEN** the SDK `connect` call returns a failure status
-- **THEN** the response contains `"success":false` and no `onRequestFailed` notification is sent
+- **THEN** the response contains `"success":false` and an `onRequestFailed` notification is sent after it
 
 #### Scenario: Pairing fails on the BTMgr backend
 - **WHEN** BTMgr reports a pairing failure

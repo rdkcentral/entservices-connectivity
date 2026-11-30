@@ -282,6 +282,14 @@ void EventBridge::releaseDeviceOperation(const std::string& mac, OperationId id,
         }
     }
 
+    // The SDK raises no failure event, so a failed request is reported here, as the legacy stack did. Without it a
+    // client waiting on the outcome (e.g. a UI showing "Connecting...") never leaves that state.
+    if (!succeeded && (event == bluetooth::DeviceEvent::Paired || event == bluetooth::DeviceEvent::Connected)) {
+        emitRequestFailed(event == bluetooth::DeviceEvent::Paired ? "PAIRING_FAILED" : "CONNECTION_FAILED",
+                          std::move(device), event == bluetooth::DeviceEvent::Connected);
+        return;
+    }
+
     // A successful request must always be acknowledged, as the legacy stack did. The SDK raises nothing when
     // there was no state change, e.g. connecting a device BlueZ already connected while pairing it.
     if (succeeded && !seen) {
@@ -374,6 +382,36 @@ void EventBridge::emitDeviceStatusChanged(const std::string& newStatus,
                                 deviceId, name, deviceType, rawType, bleType,
                                 paired, connected, false,
                                 hasAutoConnect, autoConnect);
+}
+
+void EventBridge::reportUnpairFailed(std::shared_ptr<bluetooth::Device> device) {
+    if (!device) return;
+    enqueue(std::chrono::steady_clock::now() + kCompletionDelay,
+            [this, device = std::move(device)]() mutable {
+                emitRequestFailed("PAIRING_FAILED", std::move(device), true);
+            });
+}
+
+void EventBridge::emitRequestFailed(const std::string& newStatus, std::shared_ptr<bluetooth::Device> device,
+                                    bool paired) {
+    if (!m_callbacks.onRequestFailed) {
+        LOGWARN("EventBridge::emitRequestFailed: exit, no onRequestFailed callback");
+        return;
+    }
+
+    const bool connected = device && device->state() == bluetooth::DeviceState::Connected;
+    std::string deviceId, name, deviceType;
+    uint32_t rawType = 0;
+    uint16_t bleType = 0;
+    if (!populateDeviceFields(std::move(device), m_registry, deviceId, name, deviceType, rawType, bleType)) {
+        LOGWARN("EventBridge::emitRequestFailed: exit, event dropped (no valid device handle) newStatus=%s",
+                newStatus.c_str());
+        return;
+    }
+
+    LOGINFO("EventBridge::emitRequestFailed: notifying newStatus=%s deviceId=%s paired=%d connected=%d",
+            newStatus.c_str(), deviceId.c_str(), paired, connected);
+    m_callbacks.onRequestFailed(newStatus, deviceId, name, deviceType, rawType, bleType, false, paired, connected);
 }
 
 } // namespace Plugin
