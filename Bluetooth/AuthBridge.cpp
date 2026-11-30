@@ -25,6 +25,7 @@
 #include <UtilsLogging.h>
 
 #include "DiscoveryNameGate.h"
+#include "DevicePropertyFormat.h"
 #include "ScanFilterPolicy.h"
 
 namespace WPEFramework {
@@ -116,16 +117,10 @@ bool AuthBridge::onAuthRequest(bluetooth::AuthorisationType type, std::shared_pt
 
         std::string name;
         device->name(name);
-        bluetooth::DeviceProperties props;
-        uint32_t vendorId = 0;
-        if (device->getAllProperties(props) && props.manufacturerData.has_value()) {
-            if (!props.manufacturerData.value().empty()) {
-                vendorId = props.manufacturerData.value().begin()->first;
-            }
-        }
+        // As BTMgr, whose vendor ID is derived from the MAC address.
         std::string deviceAddress;
         device->address(deviceAddress);
-
+        const uint32_t vendorId = DevicePropertyFormat::vendorIdFromMac(deviceAddress);
         auto pending = std::make_shared<PendingAuth>();
         {
             std::lock_guard<std::mutex> lock(m_pendingMutex);
@@ -224,7 +219,8 @@ AuthBridge::ConnectDecision AuthBridge::decideConnection(std::shared_ptr<bluetoo
         m_pendingAuths[mac] = pending;
     }
 
-    m_callbacks.onConnectionRequest(devId, name, deviceType, 0, deviceAddress, "");
+    m_callbacks.onConnectionRequest(devId, name, deviceType, DevicePropertyFormat::vendorIdFromMac(deviceAddress),
+                                    deviceAddress, "");
 
     bool answered = false;
     bool accepted = false;

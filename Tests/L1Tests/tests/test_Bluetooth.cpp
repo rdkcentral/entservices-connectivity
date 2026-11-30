@@ -26,6 +26,8 @@
 #include <sys/stat.h>
 #include "Bluetooth.h"
 #include "DiscoveryNameGate.h"
+#include "DeviceTypeClassifier.h"
+#include "DevicePropertyFormat.h"
 #include "ScanFilterPolicy.h"
 #include "SignalLevel.h"
 #include "StoreMock.h"
@@ -2661,6 +2663,48 @@ TEST(ScanFilterPolicyTest, isLeHidDevice_MatchesAppearanceHidUuidOrStadia)
     EXPECT_TRUE(ScanFilterPolicy::isLeHidDevice(mac, "Stadia2TFX-0fa6", 0, 0, {}));
     EXPECT_FALSE(ScanFilterPolicy::isLeHidDevice(mac, "Pad", 0, 0, {"0000110b-0000-1000-8000-00805f9b34fb"}));
     EXPECT_FALSE(ScanFilterPolicy::isLeHidDevice(mac, "Pad", 0, 0, {}));
+}
+
+TEST(DeviceTypeClassifierTest, classify_HidOverGattUuidIsHumanInterfaceDevice)
+{
+    EXPECT_EQ("HUMAN INTERFACE DEVICE",
+              DeviceTypeClassifier::classify(0, 0, {"00001812-0000-1000-8000-00805f9b34fb"}));
+    EXPECT_EQ("HUMAN INTERFACE DEVICE",
+              DeviceTypeClassifier::classify(0x0180, 0, {"0000180f-0000-1000-8000-00805f9b34fb",
+                                                         "00001812-0000-1000-8000-00805F9B34FB"}));
+    EXPECT_EQ("HUMAN INTERFACE DEVICE",
+              DeviceTypeClassifier::classify(0, 0, {"00001124-0000-1000-8000-00805f9b34fb"}));
+    EXPECT_EQ("UNKNOWN DEVICE",
+              DeviceTypeClassifier::classify(0, 0, {"0000180f-0000-1000-8000-00805f9b34fb"}));
+}
+
+TEST(DevicePropertyFormatTest, modalias_And_firmwareRevision_FollowBtMgrFormat)
+{
+    EXPECT_EQ("v:06E7, p:8169, d:0100", DevicePropertyFormat::modalias("usb:v06E7p8169d0100"));
+    EXPECT_EQ("v:004C, p:1234, d:0001", DevicePropertyFormat::modalias("bluetooth:v004Cp1234d0001"));
+    EXPECT_EQ("1.0.0", DevicePropertyFormat::firmwareRevision("usb:v06E7p8169d0100"));
+    EXPECT_EQ("1.2.3.4", DevicePropertyFormat::firmwareRevision("usb:v06E7p8169d1234"));
+    EXPECT_EQ("", DevicePropertyFormat::modalias(""));
+    EXPECT_EQ("", DevicePropertyFormat::modalias("usb:v0000p0000d0000"));
+    EXPECT_EQ("", DevicePropertyFormat::firmwareRevision("usb:v06E7p8169d0000"));
+    EXPECT_EQ("", DevicePropertyFormat::firmwareRevision("unknown:v06E7p8169d0100"));
+}
+
+TEST(DevicePropertyFormatTest, profileName_MapsBaseUuidsLikeBtrCore)
+{
+    EXPECT_EQ("Human Interface Device", DevicePropertyFormat::profileName("00001812-0000-1000-8000-00805f9b34fb"));
+    EXPECT_EQ("Human Interface Device", DevicePropertyFormat::profileName("00001124-0000-1000-8000-00805F9B34FB"));
+    EXPECT_EQ("Battery Service", DevicePropertyFormat::profileName("0000180f-0000-1000-8000-00805f9b34fb"));
+    EXPECT_EQ("Generic Attribute", DevicePropertyFormat::profileName("00001801-0000-1000-8000-00805f9b34fb"));
+    EXPECT_EQ("Not Identified", DevicePropertyFormat::profileName("0000ffff-0000-1000-8000-00805f9b34fb"));
+    EXPECT_EQ("Not Identified", DevicePropertyFormat::profileName(""));
+}
+
+TEST(DevicePropertyFormatTest, vendorIdFromMac_ReadsThreeMacCharactersAsHex)
+{
+    EXPECT_EQ(0x55F, DevicePropertyFormat::vendorIdFromMac("20:E7:B6:C1:50:5F"));
+    EXPECT_EQ(0xA12, DevicePropertyFormat::vendorIdFromMac("20:E7:B6:C1:A0:12"));
+    EXPECT_EQ(0, DevicePropertyFormat::vendorIdFromMac("20:E7:B6"));
 }
 
 TEST(ScanFilterPolicyTest, isLeHidDevice_SkipsClassicDevicesAndRemoteControls)

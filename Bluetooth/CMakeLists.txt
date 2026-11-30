@@ -39,6 +39,7 @@ set(BLUETOOTH_PLUGIN_SOURCES
         AuthBridge.cpp
         AudioBridge.cpp
         DeviceTypeClassifier.cpp
+        DevicePropertyFormat.cpp
         ScanFilterPolicy.cpp
         DiscoveryNameGate.cpp
 )

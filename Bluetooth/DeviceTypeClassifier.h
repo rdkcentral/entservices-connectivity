@@ -88,6 +88,8 @@ private:
     static constexpr const char* UUID_AUDIO_SOURCE                = "0000110a";
     static constexpr const char* UUID_ADVANCED_AUDIO_DISTRIBUTION = "0000110d";
     static constexpr const char* UUID_HID                         = "00001124";
+    // HID over GATT, which BLE remotes and keyboards expose instead of the classic HID service.
+    static constexpr const char* UUID_HID_OVER_GATT               = "00001812";
 };
 
 } // namespace Plugin

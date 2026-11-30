@@ -141,7 +141,7 @@ std::string DeviceTypeClassifier::classifyByUuids(const std::vector<std::string>
         if (isBaseUuid(lower, UUID_AUDIO_SINK))                  hasAudioSink   = true;
         if (isBaseUuid(lower, UUID_AUDIO_SOURCE))                hasAudioSource = true;
         if (isBaseUuid(lower, UUID_ADVANCED_AUDIO_DISTRIBUTION)) hasA2dp        = true;
-        if (isBaseUuid(lower, UUID_HID))                         hasHid         = true;
+        if (isBaseUuid(lower, UUID_HID) || isBaseUuid(lower, UUID_HID_OVER_GATT)) hasHid = true;
     }
 
     if (hasHid)                      return "HUMAN INTERFACE DEVICE";

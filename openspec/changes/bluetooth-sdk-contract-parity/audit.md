@@ -26,9 +26,9 @@ Method: field-by-field comparison of notification and response payloads (key nam
 ## SDK data limitations (not plugin defects)
 
 - `lastConnectedState` is always `false` in SDK status events (`EventBridge.cpp`). It needs plugin-side tracking of the last connected device, not an SDK change.
-- `onPairingRequest` and `onConnectionRequest` send `supportedProfile:""`, `pinRequired` false, and `manufacturer:"0"` (`AuthBridge.cpp:134,221`).
-- `getDeviceInfo` `supportedProfile` carries UUIDs where BTMgr gives profile names; `manufacturer` is the first manufacturer-data key.
-- `deviceType` comes from `DeviceTypeClassifier`, a subset of BTMgr's strings.
+- `onPairingRequest` and `onConnectionRequest` send `supportedProfile:""` and `pinRequired` false (`AuthBridge.cpp`). Their `manufacturer` is the MAC-derived value BTMgr uses.
+- `getDeviceInfo` matches BTMgr for `manufacturer` (MAC-derived, not a real manufacturer ID), `modalias`, `firmwareRevision` and `supportedProfile` names (`DevicePropertyFormat`). `batteryLevel` is the live BlueZ value, whereas BTMgr reports its cached value, often 0.
+- `deviceType` comes from `DeviceTypeClassifier`, a subset of BTMgr's strings; HID over GATT (0x1812) is treated as HID like BTMgr.
 - `respondToEvent` ignores `eventType`.
 - `getName` fails with `name:""`; discoverable is unsupported; audio and playback events are absent. These are in the SDK gap report.
 

@@ -36,6 +36,7 @@
 #include <LogRedirect.h>
 
 #include "DeviceDisplayName.h"
+#include "DevicePropertyFormat.h"
 #include "SignalLevel.h"
 
 namespace WPEFramework {
@@ -85,6 +86,15 @@ void reportManagerConstructionFailure() {
     } catch (const std::exception&) {
         sendTelemetry("BT_ERR_AdaptorNotFound");
     }
+}
+
+// The cached type can be missing or "UNKNOWN DEVICE" when it was taken before the device's properties were populated,
+// so every report of a device's type classifies the current properties again. This keeps the type the same in the
+// device lists, getDeviceInfo and the events.
+std::string currentDeviceType(const std::string& cached, const bluetooth::DeviceProperties& props) {
+    if (!cached.empty() && cached != "UNKNOWN DEVICE") return cached;
+    return DeviceTypeClassifier::classify(props.appearance.value_or(0), props.classOfDevice.value_or(0),
+                                          props.uuids.value_or(std::vector<std::string>{}));
 }
 
 } // namespace
@@ -397,6 +407,7 @@ IBtAdapter::BtDeviceInfo BtSdkAdapterImpl::deviceToInfo(
     info.paired     = (state == bluetooth::DeviceState::Paired
                      || state == bluetooth::DeviceState::Connected);
     if (havePropsRead) {
+        info.deviceType    = currentDeviceType(info.deviceType, props);
         info.classOfDevice = props.classOfDevice.value_or(0);
         info.appearance    = props.appearance.value_or(0);
         info.isGamePad     = AuthBridge::isGamepad(mac, props);
@@ -712,6 +723,7 @@ bool BtSdkAdapterImpl::getDeviceProperties(const std::string& handleStr,
         return false;
     }
     props.classOfDevice = sdkProps.classOfDevice.value_or(0);
+    props.deviceType    = currentDeviceType(props.deviceType, sdkProps);
     props.appearance    = sdkProps.appearance.value_or(0);
     props.isGamePad     = AuthBridge::isGamepad(std::move(mac), sdkProps);
     // Mirrors BTRMGR_GetDeviceProperties: a paired device is answered from the paired list, which carries no RSSI,
@@ -728,10 +740,13 @@ bool BtSdkAdapterImpl::getDeviceProperties(const std::string& handleStr,
         props.signalLevel = signalLevelFromRssi(props.rssi);
     }
     props.batteryLevel  = sdkProps.batteryLevel.value_or(0);
-    props.modalias      = sdkProps.modalias.value_or("");
-    if (sdkProps.uuids.has_value())  props.uuids = sdkProps.uuids.value();
-    if (sdkProps.manufacturerData.has_value() && !sdkProps.manufacturerData.value().empty())
-        props.vendorId = sdkProps.manufacturerData.value().begin()->first;
+    props.modalias         = DevicePropertyFormat::modalias(sdkProps.modalias.value_or(""));
+    props.firmwareRevision = DevicePropertyFormat::firmwareRevision(sdkProps.modalias.value_or(""));
+    // BTMgr reports service names rather than UUIDs, and a vendor derived from the MAC address.
+    if (sdkProps.uuids.has_value()) {
+        for (const auto& uuid : sdkProps.uuids.value()) props.uuids.push_back(DevicePropertyFormat::profileName(uuid));
+    }
+    props.vendorId      = DevicePropertyFormat::vendorIdFromMac(props.mac);
     LOGINFO("BtSdkAdapterImpl::getDeviceProperties: exit successfully");
     return true;
 }
@@ -1189,11 +1204,13 @@ void BtSdkAdapterImpl::registerDeviceEvents(std::shared_ptr<bluetooth::Device> d
 
     if (m_registry.getDeviceType(handle).empty()) {
         bluetooth::DeviceProperties props;
-        if (device->getAllProperties(props))
-            m_registry.setDeviceType(handle,
-                DeviceTypeClassifier::classify(props.appearance.value_or(0),
-                                               props.classOfDevice.value_or(0),
-                                               props.uuids.value_or(std::vector<std::string>{})));
+        if (device->getAllProperties(props)) {
+            // An unclassified type is not cached, so that it is classified again once the properties are populated.
+            const std::string type = DeviceTypeClassifier::classify(props.appearance.value_or(0),
+                                                                    props.classOfDevice.value_or(0),
+                                                                    props.uuids.value_or(std::vector<std::string>{}));
+            if (type != "UNKNOWN DEVICE") m_registry.setDeviceType(handle, type);
+        }
     }
     m_registry.registerDevice(mac);
 
