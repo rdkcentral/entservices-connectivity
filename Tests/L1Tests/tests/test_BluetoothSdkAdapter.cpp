@@ -763,12 +763,13 @@ TEST_F(BluetoothSdkAdapterTest, getDiscoveredDevices_BlueZDropsDevicesAfterScanS
     };
     initWithDevices({first, second}, {}, callbacks);
     ASSERT_TRUE(static_cast<bool>(adapterCallback));
-    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
-        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{first, second}));
 
     EXPECT_CALL(*adapter, startScan(_)).WillRepeatedly(::testing::Return(Status{}));
     EXPECT_CALL(*adapter, stopScan()).WillOnce(::testing::Return(Status{}));
     ASSERT_TRUE(sdkAdapter->startScan("HEADPHONES"));
+    // Found by the scan; startScan prunes whatever BlueZ listed before it, so these are set afterwards.
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{first, second}));
     ASSERT_EQ(2u, sdkAdapter->getDiscoveredDevices().size());
     ASSERT_TRUE(sdkAdapter->stopScan());
 
@@ -803,11 +804,12 @@ TEST_F(BluetoothSdkAdapterTest, getDiscoveredDevices_DeviceRemovedWhileScanning_
     ON_CALL(*adapter, registerForEvents(_)).WillByDefault(::testing::SaveArg<0>(&adapterCallback));
     initWithDevices({device}, {});
     ASSERT_TRUE(static_cast<bool>(adapterCallback));
-    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
-        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{device}));
 
     EXPECT_CALL(*adapter, startScan(_)).WillOnce(::testing::Return(Status{}));
     ASSERT_TRUE(sdkAdapter->startScan("HEADPHONES"));
+    // Found by the scan; startScan prunes whatever BlueZ listed before it, so this is set afterwards.
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{device}));
     ASSERT_EQ(1u, sdkAdapter->getDiscoveredDevices().size());
 
     ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
