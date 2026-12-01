@@ -230,6 +230,15 @@ void BtSdkAdapterImpl::deinit() {
     m_scanMode = ScanFilterPolicy::Mode::Default;
     // The bridge's worker also uses SDK devices; stop it before they are released.
     if (m_eventBridge) m_eventBridge->stop();
+    // Destroying the Manager only removes the local agent object; BlueZ keeps the registration for as long as this
+    // process's shared D-Bus connection lives. Without this, the next init() fails in RegisterAgent (AlreadyExists).
+    if (m_manager) {
+        try {
+            m_manager->unregisterAgent();
+        } catch (const std::exception& e) {
+            LOGWARN("BtSdkAdapterImpl::deinit: unregisterAgent failed: %s", e.what());
+        }
+    }
     // Intentionally unchanged: no extra lock around these resets. Thunder quiesces JSON-RPC before Deinitialize()
     // and the SDK callbacks are unregistered and workers stopped above; a shared_mutex on every entry point is not worth the cost.
     m_adapter.reset();

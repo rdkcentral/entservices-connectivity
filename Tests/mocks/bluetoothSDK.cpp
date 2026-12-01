@@ -70,6 +70,10 @@ std::vector<std::shared_ptr<Adapter>> Manager::getAdapters() {
     return {};
 }
 
+void Manager::unregisterAgent() {
+    if (g_managerStub) g_managerStub->unregisterAgent();
+}
+
 // ── Uuid static constants ────────────────────────────────────────────────────
 
 const Uuid Uuid::ServiceClasses::AudioSink{uint16_t(0x110B)};

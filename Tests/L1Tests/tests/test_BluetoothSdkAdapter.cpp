@@ -250,6 +250,14 @@ TEST_F(BluetoothSdkAdapterTest, deinit_UnregistersAdapterEvents)
     EXPECT_FALSE(sdkAdapter->startScan(""));
 }
 
+TEST_F(BluetoothSdkAdapterTest, deinit_UnregistersAgentSoNextInitCanRegisterAgain)
+{
+    ASSERT_EQ(std::string(""), initAdapter());
+
+    EXPECT_CALL(manager, unregisterAgent()).Times(1);
+    sdkAdapter->deinit();
+}
+
 TEST_F(BluetoothSdkAdapterTest, getAdapterPowered_Success)
 {
     ASSERT_EQ(std::string(""), initAdapter());

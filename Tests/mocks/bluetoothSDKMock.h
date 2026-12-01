@@ -50,6 +50,7 @@ public:
 
     MOCK_METHOD(Status, getDefaultAdapter,
         (std::shared_ptr<bluetooth::Adapter>&), (override));
+    MOCK_METHOD(void, unregisterAgent, (), (override));
 };
 
 class MockAdapter : public bluetooth::Adapter {

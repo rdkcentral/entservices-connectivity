@@ -54,6 +54,7 @@ enum class AuthorisationType {
 struct IManagerStub {
     virtual ~IManagerStub() = default;
     virtual Status getDefaultAdapter(std::shared_ptr<Adapter>& adapter) = 0;
+    virtual void unregisterAgent() {}
 };
 
 // Set by the test fixture before activating the Bluetooth plugin.
@@ -73,6 +74,7 @@ public:
 
     Status getDefaultAdapter(std::shared_ptr<Adapter>& adapter);
     std::vector<std::shared_ptr<Adapter>> getAdapters();
+    void unregisterAgent();
 };
 
 } // namespace bluetooth
