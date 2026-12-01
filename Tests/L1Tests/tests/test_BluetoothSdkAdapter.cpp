@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -695,10 +696,9 @@ TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_StopsScanFirst)
     EXPECT_FALSE(sdkAdapter->isScanning());
 }
 
-// BTMgr's stop before a connect posts no DISCOVERY_COMPLETE, so the client still sees its scan as running; one sent
-// now makes it clear its list of found devices and report that no device was found. The completion is sent when the
-// client ends the scan itself.
-TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_DoesNotReportDiscoveryCompletedUntilClientStops)
+// The scan stopped for a connect is reported as completed when it stops, and only then: the client's own stop or the
+// scan timeout afterwards finds nothing to stop and raises nothing more.
+TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_ReportsDiscoveryCompletedOnceWhenScanIsStopped)
 {
     auto device = makeDevice("AA:BB:CC:DD:EE:01", kLoudspeakerClass);
     using AdapterCallback = std::function<void(bluetooth::AdapterEvent, bluetooth::AdapterEventData)>;
@@ -731,13 +731,90 @@ TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_DoesNotReportDiscove
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::lock_guard<std::mutex> lock(mutex);
-        EXPECT_EQ(std::vector<std::string>{"CONNECTION_CHANGE"}, statuses);
+        EXPECT_EQ(1, std::count(statuses.begin(), statuses.end(), "DISCOVERY_COMPLETED"));
     }
 
+    // The SDK has no scan left to stop, so BlueZ raises nothing for the client's stop.
     EXPECT_TRUE(sdkAdapter->stopScan());
     std::lock_guard<std::mutex> lock(mutex);
-    const std::vector<std::string> expected{"CONNECTION_CHANGE", "DISCOVERY_COMPLETED"};
-    EXPECT_EQ(expected, statuses);
+    EXPECT_EQ(1, std::count(statuses.begin(), statuses.end(), "DISCOVERY_COMPLETED"));
+}
+
+// BlueZ drops the unpaired devices it found some time after discovery stops, e.g. after the scan was stopped for a
+// connect. The client must keep seeing them until the next scan, as with BTMgr.
+TEST_F(BluetoothSdkAdapterTest, getDiscoveredDevices_BlueZDropsDevicesAfterScanStopped_StillListsThemUntilNextScan)
+{
+    auto first  = makeDevice("AA:BB:CC:DD:EE:01", kHeadphonesClass);
+    auto second = makeDevice("AA:BB:CC:DD:EE:02", kHeadphonesClass);
+    for (const auto& device : {first, second}) {
+        ON_CALL(*device, state()).WillByDefault(::testing::Return(bluetooth::DeviceState::Discovered));
+    }
+    using AdapterCallback = std::function<void(bluetooth::AdapterEvent, bluetooth::AdapterEventData)>;
+    AdapterCallback adapterCallback;
+    ON_CALL(*adapter, registerForEvents(_)).WillByDefault(::testing::SaveArg<0>(&adapterCallback));
+
+    std::mutex mutex;
+    std::vector<std::string> discoveryEvents;
+    BtEventCallbacks callbacks;
+    callbacks.onDiscoveredDevice = [&](const std::string&, const std::string&, const std::string&, uint32_t, uint16_t,
+                                       bool, bool, const std::string& newStatus) {
+        std::lock_guard<std::mutex> lock(mutex);
+        discoveryEvents.push_back(newStatus);
+    };
+    initWithDevices({first, second}, {}, callbacks);
+    ASSERT_TRUE(static_cast<bool>(adapterCallback));
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{first, second}));
+
+    EXPECT_CALL(*adapter, startScan(_)).WillRepeatedly(::testing::Return(Status{}));
+    EXPECT_CALL(*adapter, stopScan()).WillOnce(::testing::Return(Status{}));
+    ASSERT_TRUE(sdkAdapter->startScan("HEADPHONES"));
+    ASSERT_EQ(2u, sdkAdapter->getDiscoveredDevices().size());
+    ASSERT_TRUE(sdkAdapter->stopScan());
+
+    // BlueZ removes both devices, one after the other.
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{second}));
+    adapterCallback(bluetooth::AdapterEvent::DeviceDisappeared, {adapter, first});
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{}));
+    adapterCallback(bluetooth::AdapterEvent::DeviceDisappeared, {adapter, second});
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+
+    const auto listed = sdkAdapter->getDiscoveredDevices();
+    ASSERT_EQ(2u, listed.size());
+    EXPECT_EQ(2u, sdkAdapter->getDiscoveredDevices().size());
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        EXPECT_TRUE(discoveryEvents.empty());
+    }
+
+    // The list belongs to the scan that found it.
+    ASSERT_TRUE(sdkAdapter->startScan("HEADPHONES"));
+    EXPECT_TRUE(sdkAdapter->getDiscoveredDevices().empty());
+}
+
+TEST_F(BluetoothSdkAdapterTest, getDiscoveredDevices_DeviceRemovedWhileScanning_IsNotKept)
+{
+    auto device = makeDevice("AA:BB:CC:DD:EE:01", kHeadphonesClass);
+    ON_CALL(*device, state()).WillByDefault(::testing::Return(bluetooth::DeviceState::Discovered));
+    using AdapterCallback = std::function<void(bluetooth::AdapterEvent, bluetooth::AdapterEventData)>;
+    AdapterCallback adapterCallback;
+    ON_CALL(*adapter, registerForEvents(_)).WillByDefault(::testing::SaveArg<0>(&adapterCallback));
+    initWithDevices({device}, {});
+    ASSERT_TRUE(static_cast<bool>(adapterCallback));
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{device}));
+
+    EXPECT_CALL(*adapter, startScan(_)).WillOnce(::testing::Return(Status{}));
+    ASSERT_TRUE(sdkAdapter->startScan("HEADPHONES"));
+    ASSERT_EQ(1u, sdkAdapter->getDiscoveredDevices().size());
+
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{}));
+    adapterCallback(bluetooth::AdapterEvent::DeviceDisappeared, {adapter, device});
+
+    EXPECT_TRUE(sdkAdapter->getDiscoveredDevices().empty());
 }
 
 TEST_F(BluetoothSdkAdapterTest, stopScan_ClientStop_StillReportsDiscoveryCompleted)

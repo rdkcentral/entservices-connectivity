@@ -225,8 +225,6 @@ void BtSdkAdapterImpl::deinit() {
     stopAutoConnectWorker();
     stopPendingWorker();
     m_scanning = false;
-    m_silentScanStop = false;
-    m_completionOwed = false;
     m_scanMode = ScanFilterPolicy::Mode::Default;
     // The bridge's worker also uses SDK devices; stop it before they are released.
     if (m_eventBridge) m_eventBridge->stop();
@@ -348,10 +346,6 @@ bool BtSdkAdapterImpl::startScan(const std::string& profile) {
     clearDiscoveredSnapshots();
     pruneDiscoveredDevices();
 
-    // A new scan makes any completion still owed for the previous one obsolete.
-    m_silentScanStop = false;
-    m_completionOwed = false;
-
     // Set before the scan starts so early discovery events are judged against the new mode.
     m_scanMode = mode;
     Status status = m_adapter->startScan(buildScanFilter(mode));
@@ -365,10 +359,6 @@ bool BtSdkAdapterImpl::startScan(const std::string& profile) {
     return true;
 }
 bool BtSdkAdapterImpl::stopScan() {
-    return stopScanImpl(/*silent=*/false);
-}
-
-bool BtSdkAdapterImpl::stopScanImpl(bool silent) {
     LOGINFO("BtSdkAdapterImpl::stopScan: entry");
     if (!m_adapter) {
         LOGERR("BtSdkAdapterImpl::stopScan: exit with error: adapter is unavailable");
@@ -381,17 +371,6 @@ bool BtSdkAdapterImpl::stopScanImpl(bool silent) {
         return false;
     }
     m_scanning = false;
-    if (silent) {
-        LOGINFO("BtSdkAdapterImpl::stopScan: exit successfully (silent)");
-        return true;
-    }
-    // The client's own stop (or its scan timeout) ends a scan this plugin stopped earlier without telling it. BlueZ
-    // is no longer discovering, so it raises nothing; report the completion here, as BTMgr's public stop does.
-    m_silentScanStop = false;
-    if (m_completionOwed.exchange(false) && m_eventBridge) {
-        LOGINFO("BtSdkAdapterImpl::stopScan: reporting the completion of the scan stopped earlier");
-        m_eventBridge->onAdapterEvent(bluetooth::AdapterEvent::DiscoveryStopped, {m_adapter, nullptr});
-    }
     LOGINFO("BtSdkAdapterImpl::stopScan: exit successfully");
     return true;
 }
@@ -441,17 +420,19 @@ std::vector<IBtAdapter::BtDeviceInfo> BtSdkAdapterImpl::getDiscoveredDevices() c
     constexpr size_t kMaxRefreshesPerCall = 3;
     const auto now = std::chrono::steady_clock::now();
     size_t refreshes = 0;
+    std::unordered_set<std::string> liveMacs;
     for (auto& d : m_adapter->getDevices(bluetooth::DeviceState::Discovered)) {
         std::string mac;
         d->address(mac);
         if (isHeld(mac) || isSuppressed(mac)) continue;
+        liveMacs.insert(mac);
 
         DiscoveredSnapshot snapshot;
         bool known = false;
         {
             std::lock_guard<std::mutex> lock(m_snapshotMutex);
             const auto it = m_discoveredSnapshots.find(mac);
-            if (it != m_discoveredSnapshots.end()) {
+            if (it != m_discoveredSnapshots.end() && !it->second.retained) {
                 snapshot = it->second;
                 known = true;
             }
@@ -468,6 +449,15 @@ std::vector<IBtAdapter::BtDeviceInfo> BtSdkAdapterImpl::getDiscoveredDevices() c
         }
         if (snapshot.filtered || !DeviceRegistry::isValidHandle(snapshot.info.handleStr)) continue;
         result.push_back(std::move(snapshot.info));
+    }
+    {
+        // Devices BlueZ dropped after the scan stopped are still listed until the next scan, as BTMgr does.
+        std::lock_guard<std::mutex> lock(m_snapshotMutex);
+        for (const auto& entry : m_discoveredSnapshots) {
+            if (!entry.second.retained || entry.second.filtered || liveMacs.count(entry.first) > 0) continue;
+            if (!DeviceRegistry::isValidHandle(entry.second.info.handleStr)) continue;
+            result.push_back(entry.second.info);
+        }
     }
     LOGINFO("BtSdkAdapterImpl::getDiscoveredDevices: exit count=%zu", result.size());
     return result;
@@ -541,17 +531,10 @@ bool BtSdkAdapterImpl::stopScanBeforeOperation(bool pairing, const std::shared_p
     if (pairing && m_authBridge && AuthBridge::isHidType(m_authBridge->resolveDeviceType(device, handleStr))) return true;
     LOGINFO("BtSdkAdapterImpl::stopScanBeforeOperation: stopping the scan before %s handle=%s",
             pairing ? "pairing" : "connecting", handleStr.c_str());
-    // BTMgr stops the scan silently here (btrMgr_StopDeviceDiscovery uses the internal stop, which posts no
-    // DISCOVERY_COMPLETE): the client still sees its scan as running and ends it itself. A DISCOVERY_COMPLETED now
-    // would make it take the scan for finished, clear its list of found devices and report that none was found.
-    // The BlueZ event for this stop is swallowed (it can arrive later), and the completion is owed to the client.
-    m_silentScanStop = true;
-    if (!stopScanImpl(/*silent=*/true)) {
-        m_silentScanStop = false;
-        return false;
-    }
-    m_completionOwed = true;
-    return true;
+    // BlueZ reports the stop, which is the one DISCOVERY_COMPLETED for this scan: the client's own stop or the scan
+    // timeout afterwards finds the scan already stopped and raises nothing more. The devices found so far stay listed
+    // (see getDiscoveredDevices).
+    return stopScan();
 }
 
 bool BtSdkAdapterImpl::pairDevice(const std::string& handleStr) {
@@ -1132,12 +1115,16 @@ void BtSdkAdapterImpl::onAdapterEvent(bluetooth::AdapterEvent event,
         LOGINFO("BtSdkAdapterImpl::onAdapterEvent: exit event dropped, shutting down");
         return;
     }
-    if (event == bluetooth::AdapterEvent::DiscoveryStopped && m_silentScanStop.exchange(false)) {
-        LOGINFO("BtSdkAdapterImpl::onAdapterEvent: exit discovery stop not reported, the plugin stopped the scan itself");
-        return;
-    }
     bool filtered = false;
+    bool retained = false;
     if (event == bluetooth::AdapterEvent::DeviceDiscovered && data.device) {
+        {
+            // Read afresh; a result kept from the earlier scan of this device is out of date.
+            std::string mac;
+            data.device->address(mac);
+            std::lock_guard<std::mutex> lock(m_snapshotMutex);
+            m_discoveredSnapshots.erase(mac);
+        }
         registerDeviceEvents(data.device);
         filtered = isFilteredFromDiscovery(data.device, /*typeSettled=*/false);
         if (filtered) {
@@ -1181,7 +1168,18 @@ void BtSdkAdapterImpl::onAdapterEvent(bluetooth::AdapterEvent event,
         }
         {
             std::lock_guard<std::mutex> lock(m_snapshotMutex);
-            m_discoveredSnapshots.erase(mac);
+            const auto it = m_discoveredSnapshots.find(mac);
+            if (it != m_discoveredSnapshots.end()) {
+                // BlueZ drops the unpaired devices it found some time after discovery stops. BTMgr keeps its list of
+                // found devices until the next scan, so the result is kept and the device is not reported lost.
+                // Removals while scanning, and of devices we pruned or hid, still go through as before.
+                if (!filtered && !m_scanning && !it->second.filtered) {
+                    it->second.retained = true;
+                    retained = true;
+                } else {
+                    m_discoveredSnapshots.erase(it);
+                }
+            }
         }
         m_registry.unregisterDevice(mac);
         const std::string handle = DeviceRegistry::deriveHandle(mac);
@@ -1192,6 +1190,10 @@ void BtSdkAdapterImpl::onAdapterEvent(bluetooth::AdapterEvent event,
     }
     if (filtered) {
         LOGINFO("BtSdkAdapterImpl::onAdapterEvent: exit device suppressed by legacy scan filter");
+        return;
+    }
+    if (retained) {
+        LOGINFO("BtSdkAdapterImpl::onAdapterEvent: exit device removal not reported, its scan result is kept");
         return;
     }
     if (m_eventBridge) m_eventBridge->onAdapterEvent(event, std::move(data));
@@ -1239,6 +1241,11 @@ void BtSdkAdapterImpl::registerDeviceEvents(std::shared_ptr<bluetooth::Device> d
             if (m_audioBridge) {
                 if (ev == bluetooth::DeviceEvent::Connected) m_audioBridge->onDeviceConnected(dev);
                 if (ev == bluetooth::DeviceEvent::Disconnected) m_audioBridge->onDeviceDisconnected(dev);
+            }
+            if (ev == bluetooth::DeviceEvent::Paired || ev == bluetooth::DeviceEvent::Connected) {
+                // No longer a scan result; its later removal (an unpair) must be reported.
+                std::lock_guard<std::mutex> lock(m_snapshotMutex);
+                m_discoveredSnapshots.erase(mac);
             }
             if (ev == bluetooth::DeviceEvent::Disconnected || ev == bluetooth::DeviceEvent::Unpaired) {
                 std::lock_guard<std::mutex> lock(m_connectedDuringPairMutex);
