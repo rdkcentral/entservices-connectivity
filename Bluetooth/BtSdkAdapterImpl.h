@@ -259,6 +259,7 @@ private:
     // Mode of the most recent startScan(); retained after stopScan() so the discovered list stays consistent.
     std::atomic<ScanFilterPolicy::Mode> m_scanMode{ScanFilterPolicy::Mode::Default};
     std::atomic<bool> m_scanning{false};
+    std::atomic<bool> m_scanStopping{false};   // stopScan() is inside the SDK call; m_scanning is still set
 
     mutable std::mutex                       m_pendingMutex;
     std::condition_variable                  m_pendingCv;

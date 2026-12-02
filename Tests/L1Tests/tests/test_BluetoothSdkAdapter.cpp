@@ -795,6 +795,31 @@ TEST_F(BluetoothSdkAdapterTest, getDiscoveredDevices_BlueZDropsDevicesAfterScanS
     EXPECT_TRUE(sdkAdapter->getDiscoveredDevices().empty());
 }
 
+// The client need not have polled the list during the scan: stopping the scan takes the snapshot that is kept.
+TEST_F(BluetoothSdkAdapterTest, getDiscoveredDevices_NeverPolledBeforeScanStopped_StillListsDroppedDevices)
+{
+    auto device = makeDevice("AA:BB:CC:DD:EE:01", kHeadphonesClass);
+    ON_CALL(*device, state()).WillByDefault(::testing::Return(bluetooth::DeviceState::Discovered));
+    using AdapterCallback = std::function<void(bluetooth::AdapterEvent, bluetooth::AdapterEventData)>;
+    AdapterCallback adapterCallback;
+    ON_CALL(*adapter, registerForEvents(_)).WillByDefault(::testing::SaveArg<0>(&adapterCallback));
+    initWithDevices({device}, {});
+    ASSERT_TRUE(static_cast<bool>(adapterCallback));
+
+    EXPECT_CALL(*adapter, startScan(_)).WillOnce(::testing::Return(Status{}));
+    EXPECT_CALL(*adapter, stopScan()).WillOnce(::testing::Return(Status{}));
+    ASSERT_TRUE(sdkAdapter->startScan("HEADPHONES"));
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{device}));
+    ASSERT_TRUE(sdkAdapter->stopScan());
+
+    ON_CALL(*adapter, getDevices(bluetooth::DeviceState::Discovered))
+        .WillByDefault(::testing::Return(std::vector<std::shared_ptr<bluetooth::Device>>{}));
+    adapterCallback(bluetooth::AdapterEvent::DeviceDisappeared, {adapter, device});
+
+    EXPECT_EQ(1u, sdkAdapter->getDiscoveredDevices().size());
+}
+
 TEST_F(BluetoothSdkAdapterTest, getDiscoveredDevices_DeviceRemovedWhileScanning_IsNotKept)
 {
     auto device = makeDevice("AA:BB:CC:DD:EE:01", kHeadphonesClass);

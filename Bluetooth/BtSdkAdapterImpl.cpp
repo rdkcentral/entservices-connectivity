@@ -225,6 +225,7 @@ void BtSdkAdapterImpl::deinit() {
     stopAutoConnectWorker();
     stopPendingWorker();
     m_scanning = false;
+    m_scanStopping = false;
     m_scanMode = ScanFilterPolicy::Mode::Default;
     // The bridge's worker also uses SDK devices; stop it before they are released.
     if (m_eventBridge) m_eventBridge->stop();
@@ -364,13 +365,20 @@ bool BtSdkAdapterImpl::stopScan() {
         LOGERR("BtSdkAdapterImpl::stopScan: exit with error: adapter is unavailable");
         return false;
     }
+    // BlueZ may drop devices while the stop is still in progress, before m_scanning is cleared.
+    m_scanStopping = true;
     Status status = m_adapter->stopScan();
     if (!status) {
+        m_scanStopping = false;
         sendTelemetry("BT_ERR_DiscStopFail");
         LOGERR("BtSdkAdapterImpl::stopScan: exit with error: %s", status.get_message().c_str());
         return false;
     }
     m_scanning = false;
+    m_scanStopping = false;
+    // Only devices a client has polled have a snapshot to keep once BlueZ drops them, so take one of every device
+    // the scan found now, while BlueZ still has them.
+    (void)getDiscoveredDevices();
     LOGINFO("BtSdkAdapterImpl::stopScan: exit successfully");
     return true;
 }
@@ -1173,7 +1181,7 @@ void BtSdkAdapterImpl::onAdapterEvent(bluetooth::AdapterEvent event,
                 // BlueZ drops the unpaired devices it found some time after discovery stops. BTMgr keeps its list of
                 // found devices until the next scan, so the result is kept and the device is not reported lost.
                 // Removals while scanning, and of devices we pruned or hid, still go through as before.
-                if (!filtered && !m_scanning && !it->second.filtered) {
+                if (!filtered && (!m_scanning || m_scanStopping) && !it->second.filtered) {
                     it->second.retained = true;
                     retained = true;
                 } else {
