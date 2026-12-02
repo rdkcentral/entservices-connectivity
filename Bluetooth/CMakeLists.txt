@@ -142,6 +142,11 @@ else()
         ${BLUETOOTH_SDK_INCLUDE_DIRS})
     target_link_libraries(${MODULE_NAME} PRIVATE ${BLUETOOTH_SDK_LIBRARIES})
 
+    # Thunder dlclose()s the plugin library once it is deactivated and the worker pool is idle. The SDK is a separate
+    # shared library with process-wide state (log redirect callbacks, D-Bus connection) that can outlive that, and
+    # the next activation then runs into code that is no longer mapped. Keep the plugin resident.
+    target_link_libraries(${MODULE_NAME} PRIVATE -Wl,-z,nodelete)
+
     if (BLUETOOTH_USE_BTMGR)
         target_compile_definitions(${MODULE_NAME} PRIVATE BLUETOOTH_HAS_BTMGR=1)
         target_include_directories(${MODULE_NAME} PRIVATE ${BTMGR_INCLUDE_DIRS})
