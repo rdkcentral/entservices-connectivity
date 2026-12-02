@@ -696,9 +696,10 @@ TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_StopsScanFirst)
     EXPECT_FALSE(sdkAdapter->isScanning());
 }
 
-// The scan stopped for a connect is reported as completed when it stops, and only then: the client's own stop or the
-// scan timeout afterwards finds nothing to stop and raises nothing more.
-TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_ReportsDiscoveryCompletedOnceWhenScanIsStopped)
+// BTMgr's stop before a connect posts no DISCOVERY_COMPLETE, so the client still sees its scan as running; one sent
+// now makes it clear its list of found devices and report that no device was found. The completion is sent when the
+// client ends the scan itself.
+TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_DoesNotReportDiscoveryCompletedUntilClientStops)
 {
     auto device = makeDevice("AA:BB:CC:DD:EE:01", kLoudspeakerClass);
     using AdapterCallback = std::function<void(bluetooth::AdapterEvent, bluetooth::AdapterEventData)>;
@@ -731,13 +732,13 @@ TEST_F(BluetoothSdkAdapterTest, connectDevice_WhileScanning_ReportsDiscoveryComp
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::lock_guard<std::mutex> lock(mutex);
-        EXPECT_EQ(1, std::count(statuses.begin(), statuses.end(), "DISCOVERY_COMPLETED"));
+        EXPECT_EQ(std::vector<std::string>{"CONNECTION_CHANGE"}, statuses);
     }
 
-    // The SDK has no scan left to stop, so BlueZ raises nothing for the client's stop.
     EXPECT_TRUE(sdkAdapter->stopScan());
     std::lock_guard<std::mutex> lock(mutex);
-    EXPECT_EQ(1, std::count(statuses.begin(), statuses.end(), "DISCOVERY_COMPLETED"));
+    const std::vector<std::string> expected{"CONNECTION_CHANGE", "DISCOVERY_COMPLETED"};
+    EXPECT_EQ(expected, statuses);
 }
 
 // BlueZ drops the unpaired devices it found some time after discovery stops, e.g. after the scan was stopped for a
