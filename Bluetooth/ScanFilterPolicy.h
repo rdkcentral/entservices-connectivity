@@ -42,7 +42,7 @@ public:
 
     // Mirrors BTRMGR_DEVICE_OP_TYPE_* as selected from the startScan "profile" string.
     enum class Mode {
-        Default,        // no/unrecognised profile: no BlueZ filter and nothing is excluded, RCUs included
+        Default,        // no/unrecognised profile: no BlueZ filter; only RCUs are excluded, as in every mode
         AudioOutput,
         AudioInput,     // SMARTPHONE / TABLET
         Hid,
@@ -52,7 +52,7 @@ public:
 
     static Mode modeFromProfile(const std::string& profile);
 
-    // RDK remote controls (GAP appearance 0x0180 or a known RCU OUI) are not reported by a scan with an explicit profile.
+    // RDK remote controls (GAP appearance 0x0180 or a known RCU OUI) are never reported by a scan, whatever its profile.
     static bool isRemoteControl(const std::string& mac, uint16_t appearance);
 
     // Google Stadia controller as btrCore identifies it: a Google OUI, or "Stadia" in the name. Needed because BlueZ

@@ -2723,11 +2723,12 @@ TEST(ScanFilterPolicyTest, shouldSkipDiscovered_ExplicitProfileSkipsRemoteContro
     EXPECT_FALSE(ScanFilterPolicy::shouldSkipDiscovered(Mode::AudioInput, "11:22:33:44:55:66", "Phone", 0, "SMARTPHONE"));
 }
 
-TEST(ScanFilterPolicyTest, shouldSkipDiscovered_DefaultScanKeepsRemoteControls)
+TEST(ScanFilterPolicyTest, shouldSkipDiscovered_DefaultScanSkipsRemoteControls)
 {
     using Mode = ScanFilterPolicy::Mode;
-    EXPECT_FALSE(ScanFilterPolicy::shouldSkipDiscovered(Mode::Default, "11:22:33:44:55:66", "RCU", 0x0180, "UNKNOWN DEVICE"));
-    EXPECT_FALSE(ScanFilterPolicy::shouldSkipDiscovered(Mode::Default, "e8:0f:c8:01:02:03", "RCU", 0, "UNKNOWN DEVICE"));
+    EXPECT_TRUE(ScanFilterPolicy::shouldSkipDiscovered(Mode::Default, "11:22:33:44:55:66", "RCU", 0x0180, "UNKNOWN DEVICE"));
+    EXPECT_TRUE(ScanFilterPolicy::shouldSkipDiscovered(Mode::Default, "e8:0f:c8:01:02:03", "RCU", 0, "UNKNOWN DEVICE"));
+    EXPECT_TRUE(ScanFilterPolicy::shouldSkipDiscovered(Mode::Default, "20:44:41:01:02:03", "LC103", 0, "UNKNOWN DEVICE"));
 }
 
 TEST(ScanFilterPolicyTest, shouldSkipDiscovered_DefaultScanKeepsUnknownAndAudio)

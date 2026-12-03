@@ -165,8 +165,8 @@ bool ScanFilterPolicy::shouldSkipDiscovered(Mode mode,
                                             uint16_t appearance,
                                             const std::string& deviceType,
                                             bool typeSettled) {
-    // A scan with no profile lists everything, RCUs included; any explicit profile excludes them.
-    if (mode != Mode::Default && isRemoteControl(mac, appearance)) return true;
+    // btrCore never adds an RDK remote control to the scanned list, whatever the scan profile.
+    if (isRemoteControl(mac, appearance)) return true;
 
     // HID scans skip audio devices (btrCore: HID devices have no reliable appearance, so
     // audio devices that BlueZ also reports have to be dropped explicitly).

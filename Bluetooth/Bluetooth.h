@@ -212,7 +212,7 @@ namespace WPEFramework {
         private: /*internal methods*/
             void getStatusSupport(string& status);
             bool isAdapterDiscoverable();
-            string startDeviceDiscovery(int timeout, const string &discProfile = "");  //no profile: the backend applies its default scan (audio devices and gamepads on BTMgr; all devices, RCUs included, on the SDK)
+            string startDeviceDiscovery(int timeout, const string &discProfile = "");  //no profile: the backend applies its default scan (audio devices and gamepads on BTMgr; all devices except RCUs on the SDK)
             bool stopDeviceDiscovery();
             void startDiscoveryTimer(uint32_t msec);
             void stopDiscoveryTimer();
