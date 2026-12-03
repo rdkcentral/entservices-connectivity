@@ -30,6 +30,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <strings.h>
 #include <UtilsLogging.h>
 #include <UtilsTelemetry.h>
@@ -88,6 +89,29 @@ void reportManagerConstructionFailure() {
     }
 }
 
+// The SDK Manager is created once and kept for the life of the process. Destroying it shuts down the SDK's
+// WirePlumber thread, which makes PipeWire assert ("impl_ext_end_proxy called from wrong context", loop_leave()) and
+// leaves the next Manager timing out in WirePlumber init; the plugin then never finishes activating. It is never
+// deleted, not even at exit, as that is the same teardown. Its callbacks outlive any one activation, so the log
+// redirect holds no plugin state and the plugin library is linked nodelete. The auth callback goes through
+// g_authRoute, which points at the active instance and is empty while the plugin is deactivated.
+bluetooth::Manager* g_manager = nullptr;
+std::mutex g_managerMutex;
+
+using AuthRoute = std::function<bool(bluetooth::AuthorisationType, std::shared_ptr<bluetooth::Device>)>;
+AuthRoute g_authRoute;
+std::mutex g_authRouteMutex;
+
+// Without a route no plugin is active to answer, so the request is rejected.
+bool routeAuthRequest(bluetooth::AuthorisationType type, std::shared_ptr<bluetooth::Device> device) {
+    AuthRoute route;
+    {
+        std::lock_guard<std::mutex> lock(g_authRouteMutex);
+        route = g_authRoute;
+    }
+    return route ? route(type, std::move(device)) : false;
+}
+
 // The cached type can be missing or "UNKNOWN DEVICE" when it was taken before the device's properties were populated,
 // so every report of a device's type classifies the current properties again. This keeps the type the same in the
 // device lists, getDeviceInfo and the events.
@@ -137,46 +161,55 @@ std::string BtSdkAdapterImpl::init(PluginHost::IShell* /* service */,
         m_systemPowerOn = true;
     }
 
-    auto authCb = [this, gate](bluetooth::AuthorisationType type,
-                               std::shared_ptr<bluetooth::Device> device) -> bool {
-        CallbackGate::Entry entry(*gate);
-        if (!entry) return false;
-        return m_authBridge->onAuthRequest(type, std::move(device));
-    };
+    {
+        std::lock_guard<std::mutex> lock(g_authRouteMutex);
+        g_authRoute = [this, gate](bluetooth::AuthorisationType type,
+                                   std::shared_ptr<bluetooth::Device> device) -> bool {
+            CallbackGate::Entry entry(*gate);
+            if (!entry) return false;
+            return m_authBridge->onAuthRequest(type, std::move(device));
+        };
+    }
 
-    // <pca> debug - Strip-out noise for now
-    // auto logRedirect = std::make_unique<LogRedirect>(
-    //     [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
-    //     [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
-    //     [](std::string& msg) { LOGWARN("%s", msg.c_str()); },
-    //     [](std::string& msg) { LOGERR("%s", msg.c_str()); });
-    auto logRedirect = std::make_unique<LogRedirect>(
-        [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
-        [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
-        [](std::string& msg) {
-            if (msg.find("D-Bus battery read failed") == std::string::npos) {
-                LOGWARN("%s", msg.c_str());
-            }
-        },
-        [](std::string& msg) {
-            if (msg.find("Unable to read battery level") == std::string::npos) {
-                LOGERR("%s", msg.c_str());
-            }
-        });
-    // </pca>
+    {
+        std::lock_guard<std::mutex> lock(g_managerMutex);
+        if (!g_manager) {
+            // <pca> debug - Strip-out noise for now
+            // auto logRedirect = std::make_unique<LogRedirect>(
+            //     [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
+            //     [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
+            //     [](std::string& msg) { LOGWARN("%s", msg.c_str()); },
+            //     [](std::string& msg) { LOGERR("%s", msg.c_str()); });
+            auto logRedirect = std::make_unique<LogRedirect>(
+                [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
+                [](std::string& msg) { LOGINFO("%s", msg.c_str()); },
+                [](std::string& msg) {
+                    if (msg.find("D-Bus battery read failed") == std::string::npos) {
+                        LOGWARN("%s", msg.c_str());
+                    }
+                },
+                [](std::string& msg) {
+                    if (msg.find("Unable to read battery level") == std::string::npos) {
+                        LOGERR("%s", msg.c_str());
+                    }
+                });
+            // </pca>
 
-    try {
-        m_manager = std::make_unique<bluetooth::Manager>(
-            bluetooth::AuthorisationMode::ExternalAuthorisation,
-            std::move(authCb),
-            LogLocation::LogRedirect,
-            std::move(logRedirect)
-        );
-    } catch (const std::exception& e) {
-        std::string error = std::string("Failed to construct Bluetooth Manager: ") + e.what();
-        reportManagerConstructionFailure();
-        LOGERR("BtSdkAdapterImpl::init: exit with error: %s", error.c_str());
-        return error;
+            try {
+                g_manager = new bluetooth::Manager(
+                    bluetooth::AuthorisationMode::ExternalAuthorisation,
+                    routeAuthRequest,
+                    LogLocation::LogRedirect,
+                    std::move(logRedirect)
+                );
+            } catch (const std::exception& e) {
+                std::string error = std::string("Failed to construct Bluetooth Manager: ") + e.what();
+                reportManagerConstructionFailure();
+                LOGERR("BtSdkAdapterImpl::init: exit with error: %s", error.c_str());
+                return error;
+            }
+        }
+        m_manager = g_manager;
     }
 
     Status s = m_manager->getDefaultAdapter(m_adapter);
@@ -231,19 +264,16 @@ void BtSdkAdapterImpl::deinit() {
     m_scanMode = ScanFilterPolicy::Mode::Default;
     // The bridge's worker also uses SDK devices; stop it before they are released.
     if (m_eventBridge) m_eventBridge->stop();
-    // Destroying the Manager only removes the local agent object; BlueZ keeps the registration for as long as this
-    // process's shared D-Bus connection lives. Without this, the next init() fails in RegisterAgent (AlreadyExists).
-    if (m_manager) {
-        try {
-            m_manager->unregisterAgent();
-        } catch (const std::exception& e) {
-            LOGWARN("BtSdkAdapterImpl::deinit: unregisterAgent failed: %s", e.what());
-        }
+    // The Manager itself is kept (see g_manager); only this instance's route to it is dropped. The gate is closed,
+    // so a callback already running has finished and later ones are rejected.
+    {
+        std::lock_guard<std::mutex> lock(g_authRouteMutex);
+        g_authRoute = nullptr;
     }
     // Intentionally unchanged: no extra lock around these resets. Thunder quiesces JSON-RPC before Deinitialize()
     // and the SDK callbacks are unregistered and workers stopped above; a shared_mutex on every entry point is not worth the cost.
     m_adapter.reset();
-    m_manager.reset();
+    m_manager = nullptr;
     m_audioBridge.reset();
     m_eventBridge.reset();
     m_authBridge.reset();

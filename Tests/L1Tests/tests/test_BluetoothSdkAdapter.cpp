@@ -251,12 +251,14 @@ TEST_F(BluetoothSdkAdapterTest, deinit_UnregistersAdapterEvents)
     EXPECT_FALSE(sdkAdapter->startScan(""));
 }
 
-TEST_F(BluetoothSdkAdapterTest, deinit_UnregistersAgentSoNextInitCanRegisterAgain)
+TEST_F(BluetoothSdkAdapterTest, reinit_AfterDeinit_ReusesTheManager)
 {
     ASSERT_EQ(std::string(""), initAdapter());
-
-    EXPECT_CALL(manager, unregisterAgent()).Times(1);
+    const int constructed = bluetooth::g_managerConstructions;
     sdkAdapter->deinit();
+
+    EXPECT_EQ(std::string(""), initAdapter());
+    EXPECT_EQ(constructed, bluetooth::g_managerConstructions);
 }
 
 TEST_F(BluetoothSdkAdapterTest, getAdapterPowered_Success)

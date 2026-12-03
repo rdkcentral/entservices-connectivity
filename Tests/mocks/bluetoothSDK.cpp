@@ -53,11 +53,16 @@ Uuid::Uuid(uint16_t id) {
 // ── Manager stub ─────────────────────────────────────────────────────────────
 
 IManagerStub* g_managerStub = nullptr;
+int g_managerConstructions = 0;
 
 Manager::Manager(AuthorisationMode, std::function<bool(AuthorisationType, std::shared_ptr<Device>)>,
-                 LogLocation, std::variant<std::string, std::unique_ptr<LogRedirect>>) {}
+                 LogLocation, std::variant<std::string, std::unique_ptr<LogRedirect>>) {
+    ++g_managerConstructions;
+}
 
-Manager::Manager(std::string /* agentCapability */) {}
+Manager::Manager(std::string /* agentCapability */) {
+    ++g_managerConstructions;
+}
 
 Manager::~Manager() {}
 
@@ -68,10 +73,6 @@ Status Manager::getDefaultAdapter(std::shared_ptr<Adapter>& adapter) {
 
 std::vector<std::shared_ptr<Adapter>> Manager::getAdapters() {
     return {};
-}
-
-void Manager::unregisterAgent() {
-    if (g_managerStub) g_managerStub->unregisterAgent();
 }
 
 // ── Uuid static constants ────────────────────────────────────────────────────

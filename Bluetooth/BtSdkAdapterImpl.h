@@ -222,7 +222,8 @@ private:
     std::shared_ptr<CallbackGate> m_callbackGate;
 
     // Keep SDK objects unset until init(); this type is constructed at plugin load.
-    std::unique_ptr<bluetooth::Manager> m_manager;
+    // Not owned: the Manager lives for the whole process (see g_manager in BtSdkAdapterImpl.cpp).
+    bluetooth::Manager* m_manager{nullptr};
     std::shared_ptr<bluetooth::Adapter> m_adapter;
 
     // Device pointer map (handle → Device); parallel to DeviceRegistry metadata.

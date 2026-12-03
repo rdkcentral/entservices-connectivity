@@ -478,12 +478,14 @@ namespace WPEFramework
                 std::lock_guard<std::mutex> lock(m_powerModeQueueLock);
                 m_powerModeEventQueue = std::make_unique<PowerModeEventQueue>(*this);
             }
+            LOGINFO("Initialize: device manager ready, acquiring PowerManager");
 
             m_powerManagerPlugin = PowerManagerInterfaceBuilder(_T("org.rdk.PowerManager"))
                 .withIShell(service)
                 .withRetryIntervalMS(200)
                 .withRetryCount(25)
                 .createInterface();
+            LOGINFO("Initialize: PowerManager %s", m_powerManagerPlugin ? "acquired" : "unavailable");
 
             bool powerOnOrUnknown = true;
 
@@ -508,6 +510,7 @@ namespace WPEFramework
             if (powerOnOrUnknown) {
                 m_btAdapter.startAutoConnect();
             }
+            LOGINFO("Initialize: complete");
 
             return message;
         }
