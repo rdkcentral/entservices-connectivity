@@ -81,6 +81,11 @@ public:
     BtMediaTrackInfo   getMediaTrackInfo(long long int deviceID) const override;
 
 private:
+    // One BTMgr connect request, without the retry connectDevice() adds for audio output devices.
+    bool connectDeviceOnce(const std::string& handleStr, const std::string& deviceType);
+    // True when connecting the given device type goes through BTRMGR_StartAudioStreamingOut.
+    static bool isAudioOutputConnect(const std::string& deviceType);
+
     // Maps BTRMGR device operation type from a profile string.
     static int deviceOpTypeFromProfile(const std::string& profile);
     // Maps the device type given to the volume and mute operations, as the legacy plugin did: unlike the

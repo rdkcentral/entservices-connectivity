@@ -21,11 +21,13 @@
 #include "BtMgrAdapterImpl.h"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <thread>
 
 #include "btmgr.h"
 #include "VolumeUtils.h"
@@ -56,6 +58,12 @@ constexpr const char* EVT_REQUEST_FAILED         = "onRequestFailed";
 constexpr const char* EVT_PAIRING_REQUEST        = "onPairingRequest";
 constexpr const char* EVT_CONNECTION_REQUEST     = "onConnectionRequest";
 constexpr const char* EVT_PLAYBACK_REQUEST       = "onPlaybackRequest";
+
+// BTMgr makes a single attempt to bring up an audio output connection, and some speakers occasionally refuse the
+// first attempt (BlueZ connects the link, then fails the A2DP profile connect and the link drops). A later attempt
+// succeeds, so a failed audio output connect is retried once after a short pause.
+constexpr int kAudioOutConnectRetries = 1;
+constexpr std::chrono::milliseconds kAudioOutConnectRetryDelay{2000};
 
 bool parseHandle(const std::string& handleStr, BTRMgrDeviceHandle& handle) {
     try {
@@ -315,6 +323,30 @@ bool BtMgrAdapterImpl::unpairDevice(const std::string& handleStr) {
 }
 
 bool BtMgrAdapterImpl::connectDevice(const std::string& handleStr, const std::string& deviceType) {
+    bool ok = connectDeviceOnce(handleStr, deviceType);
+    if (ok || !isAudioOutputConnect(deviceType)) {
+        return ok;
+    }
+    for (int retry = 1; !ok && retry <= kAudioOutConnectRetries; ++retry) {
+        LOGWARN("Connect to %s failed; retrying in %lld ms (retry %d of %d)", handleStr.c_str(),
+                static_cast<long long>(kAudioOutConnectRetryDelay.count()), retry, kAudioOutConnectRetries);
+        std::this_thread::sleep_for(kAudioOutConnectRetryDelay);
+        ok = connectDeviceOnce(handleStr, deviceType);
+    }
+    return ok;
+}
+
+bool BtMgrAdapterImpl::isAudioOutputConnect(const std::string& deviceType) {
+    return !(Utils::String::equal(deviceType, "LE TILE") ||
+             Utils::String::equal(deviceType, "HUMAN INTERFACE DEVICE") ||
+             Utils::String::contains(deviceType, "KEYBOARD") ||
+             Utils::String::contains(deviceType, "MOUSE") ||
+             Utils::String::contains(deviceType, "JOYSTICK") ||
+             Utils::String::equal(deviceType, "SMARTPHONE") ||
+             Utils::String::equal(deviceType, "TABLET"));
+}
+
+bool BtMgrAdapterImpl::connectDeviceOnce(const std::string& handleStr, const std::string& deviceType) {
     BTRMgrDeviceHandle h = 0;
     if (!parseHandle(handleStr, h)) {
         LOGERR("Invalid device handle '%s'", handleStr.c_str());
@@ -676,7 +708,7 @@ void BtMgrAdapterImpl::onEvent(void* data, size_t /*len*/) {
             }
             // Intentionally unchanged: legacy alignment - the BTMgr-based plugin connected inline on the event thread;
             // deinit() waits for in-flight callbacks, so this blocking BTRMGR connect is tolerated.
-            if (accept && responded && !connectDevice(handleStr, dt ? dt : "UNKNOWN")) {
+            if (accept && responded && !connectDeviceOnce(handleStr, dt ? dt : "UNKNOWN")) {
                 LOGERR("Failed to connect device %s after auto-accept", d.m_deviceAddress);
             }
             return;

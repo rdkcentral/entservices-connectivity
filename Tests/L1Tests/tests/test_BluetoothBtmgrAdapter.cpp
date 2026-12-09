@@ -398,9 +398,37 @@ TEST_F(BluetoothBtmgrAdapterTest, connectDevice_Smartphone_StartsAudioStreamingI
 TEST_F(BluetoothBtmgrAdapterTest, connectDevice_Failure)
 {
     EXPECT_CALL(*p_btmgrMock, BTRMGR_StartAudioStreamingOut(0, kHandle, _))
-        .WillOnce(::testing::Return(BTRMGR_RESULT_GENERIC_FAILURE));
+        .Times(2)
+        .WillRepeatedly(::testing::Return(BTRMGR_RESULT_GENERIC_FAILURE));
 
     EXPECT_FALSE(btmgrAdapter.connectDevice(kHandleStr, "HEADPHONES"));
+}
+
+TEST_F(BluetoothBtmgrAdapterTest, connectDevice_AudioDevice_FirstAttemptFails_RetrySucceeds)
+{
+    EXPECT_CALL(*p_btmgrMock, BTRMGR_StartAudioStreamingOut(0, kHandle, BTRMGR_DEVICE_OP_TYPE_AUDIO_OUTPUT))
+        .WillOnce(::testing::Return(BTRMGR_RESULT_GENERIC_FAILURE))
+        .WillOnce(::testing::Return(BTRMGR_RESULT_SUCCESS));
+
+    EXPECT_TRUE(btmgrAdapter.connectDevice(kHandleStr, "LOUDSPEAKER"));
+}
+
+TEST_F(BluetoothBtmgrAdapterTest, connectDevice_Smartphone_FailureIsNotRetried)
+{
+    EXPECT_CALL(*p_btmgrMock, BTRMGR_StartAudioStreamingIn(0, kHandle, BTRMGR_DEVICE_OP_TYPE_AUDIO_INPUT))
+        .Times(1)
+        .WillOnce(::testing::Return(BTRMGR_RESULT_GENERIC_FAILURE));
+
+    EXPECT_FALSE(btmgrAdapter.connectDevice(kHandleStr, "SMARTPHONE"));
+}
+
+TEST_F(BluetoothBtmgrAdapterTest, connectDevice_Hid_FailureIsNotRetried)
+{
+    EXPECT_CALL(*p_btmgrMock, BTRMGR_ConnectToDevice(0, kHandle, BTRMGR_DEVICE_OP_TYPE_HID))
+        .Times(1)
+        .WillOnce(::testing::Return(BTRMGR_RESULT_GENERIC_FAILURE));
+
+    EXPECT_FALSE(btmgrAdapter.connectDevice(kHandleStr, "HUMAN INTERFACE DEVICE"));
 }
 
 TEST_F(BluetoothBtmgrAdapterTest, connectDevice_InvalidHandle_Fails)
