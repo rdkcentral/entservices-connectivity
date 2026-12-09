@@ -738,9 +738,11 @@ namespace WPEFramework {
 
         Core::hresult BluetoothDeviceManager::getAutoConnect(const std::string& deviceID, AutoConnectStatus& status)
         {
-            // The entry is not logged: this is called for every device on each list request, which clients poll.
+            LOGINFO("deviceID=%s\n", deviceID.c_str());
+
 #ifdef BLUETOOTH_ENABLE_PERSISTENCE_MIGRATION
             if (!_isMigrated.load()) {
+                LOGINFO("migration not complete, returning disabled for deviceID=%s", deviceID.c_str());
                 status = AUTO_CONNECT_STATUS_DISABLED;
                 return Core::ERROR_NONE;
             }
