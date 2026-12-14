@@ -61,8 +61,6 @@ The implementation emits these runtime markers and the test plan should treat th
 - `initial migration succeeded`
 - `PersistentStore cleared and migration state reset`
 - `setAutoConnect rejected: migration has not been performed yet for deviceID=<ID>`
-- `migration not complete, returning disabled for deviceID=<ID>`
-- `migration not complete, skipping persistence write for deviceID=<ID>`
 - `Filesystem persistence sync succeeded: Persistence payload updated from cache, cache_size=N`
 - `imported cache is empty, skipping adapter enrichment` (baseline A: `imported cache is empty, skipping BTRMGR enrichment`)
 - `No adapter handle for addr=<MAC>, importing with MAC as key` (baseline A: `No BTRMGR handle for addr=<MAC>, importing with MAC as key`)

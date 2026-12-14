@@ -26,10 +26,10 @@ These are the **only** code paths in `BluetoothDeviceManager`/`Bluetooth` that c
 | Code path | Behavior when migration has **not** been performed |
 |-----------|------------------------------------------------------|
 | `setAutoConnect` | Rejected immediately: returns `{"result":{"success":false}}`. Logs `setAutoConnect rejected: migration has not been performed yet for deviceID=<ID>`. |
-| `getAutoConnect` | Bypasses the cache entirely and returns `{"success":true,"autoconnect":false}` for **any** deviceID. Logs `migration not complete, returning disabled for deviceID=<ID>`. |
-| `addDevice` (pairing) | In-memory cache is updated; the `PersistentStore` write is **skipped**. Logs `migration not complete, skipping persistence write for deviceID=<ID>`. The JSON-RPC `pair` call still reports success. |
+| `getAutoConnect` | Bypasses the cache entirely and returns `{"success":true,"autoconnect":false}` for **any** deviceID. |
+| `addDevice` (pairing) | In-memory cache is updated; the `PersistentStore` write is **skipped**. The JSON-RPC `pair` call still reports success. |
 | `removeDevice` (unpairing) | Same as above — cache updated, PersistentStore write skipped, `unpair` call still reports success. |
-| `setLastConnectTimeUtc` (called internally on `connect`) | In-memory cache is updated; the `PersistentStore`/AS-file write is skipped. Logs `migration not complete, skipping persistence write for deviceID=<ID>`. |
+| `setLastConnectTimeUtc` (called internally on `connect`) | In-memory cache is updated; the `PersistentStore`/AS-file write is skipped. |
 | `setLastVolumeSetting` (called internally on `setDeviceVolumeMuteInfo`) | Same as above. |
 | `writeStorageFromCache` → `writeFilesystemPersistenceFromCache` | The AS filesystem file write is only ever triggered from inside `writeStorageFromCache`, and only `if (_isMigrated)`. Pre-migration, this code path is simply never reached. |
 | `onPowerModeChanged` | Returns immediately (`if (!isMigrated()) return;`) before evaluating any power-state transition. The entire power-mode-triggered disconnect feature (`disconnectExternallyConnectedDevices`) is inert pre-migration. |
@@ -125,9 +125,6 @@ curl --header "Content-Type: application/json" --request POST \
 - The device appears in `getPairedDevices` — this list is always sourced live from BTRMGR, so it reflects the new pairing regardless of migration state.
 - `Bluetooth/deviceInfo` in PersistentStore is **not** updated (the cache was updated in-memory only).
 
-**Expected Log Entries:**
-- `migration not complete, skipping persistence write for deviceID=<ID>`
-
 ---
 
 ### TC-PREREG-05: Unpairing succeeds and is immediately reflected
@@ -141,9 +138,6 @@ curl --header "Content-Type: application/json" --request POST \
 - `unpair` returns success.
 - The device no longer appears in `getPairedDevices`.
 - `Bluetooth/deviceInfo` in PersistentStore remains unchanged (no write attempted).
-
-**Expected Log Entries:**
-- `migration not complete, skipping persistence write for deviceID=<ID>`
 
 ---
 
@@ -179,9 +173,6 @@ md5sum /opt/persistent/sky/sky-asperipherals-bluetoothdevices.json
 - `connect`/`disconnect` succeed and behave identically to a non-migration-capable build.
 - `getConnectedDevices` output is sourced live from BTRMGR (`BTRMGR_GetConnectedDevices`) and is accurate regardless of migration state.
 
-**Expected Log Entries (on connect):**
-- `migration not complete, skipping persistence write for deviceID=<ID>` (from the internal `setLastConnectTimeUtc` call triggered by a successful connect)
-
 ---
 
 ## Section 5: AutoConnect Guard Behavior (Expected Divergence — Not a Defect)
@@ -212,9 +203,6 @@ md5sum /opt/persistent/sky/sky-asperipherals-bluetoothdevices.json
 
 **Expected Results:**
 - Both calls return `{"success":true,"autoconnect":false}` — `getAutoConnect` never errors pre-migration, even for a non-existent device, because it bypasses the cache lookup entirely.
-
-**Expected Log Entries:**
-- `migration not complete, returning disabled for deviceID=<ID>`
 
 ---
 
@@ -279,9 +267,6 @@ md5sum /opt/persistent/sky/sky-asperipherals-bluetoothdevices.json
 - The device's actual volume changes via BTRMGR (audible/observable effect preserved).
 - `getDeviceVolumeMuteInfo` reflects the new level.
 - `Bluetooth/deviceInfo` in PersistentStore is **not** updated — `setLastVolumeSetting` skips the persistence write pre-migration.
-
-**Expected Log Entries:**
-- `migration not complete, skipping persistence write for deviceID=<ID>`
 
 ---
 
